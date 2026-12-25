@@ -2,7 +2,7 @@
 #   - check if the code is correctly formatted
 #   - check if there are no unhandled clippy warnings
 #   - check if the code compiles
-#   - run tests
+#   - run tests (in the merge queue and on main only: see the tests job)
 
 name: Rust CI
 
@@ -10,6 +10,13 @@ on:
   push:
     branches:
       - "**"
+      # The merge queue's temporary branches run this workflow through
+      # merge_group below; a push run there too would share its concurrency
+      # group and could cancel the required run.
+      - "!gh-readonly-queue/**"
+  # Required checks of main's ruleset: the merge queue needs them reported
+  # on the merge group too.
+  merge_group:
 
 env:
   CARGO_TERM_COLOR: always
@@ -19,12 +26,31 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref_name }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   fmt:
     name: Check code formatting
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # The steps that give a job the private-crate token, run offline as
+      # GitHub runs them, and a lint: a secret does not go on a command line.
+      - name: Check the git credential steps
+        run: bash ci/test_git_credentials_steps.sh
+
+      # rust-toolchain.toml names the toolchain: install it (components and
+      # targets included) before any other rustup or cargo command. rustup's
+      # implicit install is deprecated (rustup#4836); `rustup show
+      # active-toolchain` installs it on a rustup older than 1.28.
+      - name: Install the pinned Rust toolchain
+        shell: bash
+        run: rustup toolchain install || rustup show active-toolchain
+
       - run: cargo fmt --check
 
   lint:
@@ -32,23 +58,97 @@ jobs:
     name: Check unhandled clippy warnings
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: cargo clippy -- -D warnings
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # rust-toolchain.toml names the toolchain: install it (components and
+      # targets included) before any other rustup or cargo command. rustup's
+      # implicit install is deprecated (rustup#4836); `rustup show
+      # active-toolchain` installs it on a rustup older than 1.28.
+      - name: Install the pinned Rust toolchain
+        shell: bash
+        run: rustup toolchain install || rustup show active-toolchain
+
+      - run: cargo clippy --locked -- -D warnings
 
   build:
     name: Build
     needs: [fmt]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         # --locked option to make build fail if Cargo.toml was updated but not Cargo.lock
+        with:
+          persist-credentials: false
+
+      # rust-toolchain.toml names the toolchain: install it (components and
+      # targets included) before any other rustup or cargo command. rustup's
+      # implicit install is deprecated (rustup#4836); `rustup show
+      # active-toolchain` installs it on a rustup older than 1.28.
+      - name: Install the pinned Rust toolchain
+        shell: bash
+        run: rustup toolchain install || rustup show active-toolchain
+
       - run: cargo build --locked
 
   tests:
     name: Tests
     needs: [build]
+    # The merge queue's job: Tests runs on merge groups and on pushes to main,
+    # and is skipped on every other branch's push, which is what a pull
+    # request's checks are here (this workflow has no pull_request trigger). A
+    # job skipped by its `if:` reports success, so the required check "Tests"
+    # passes on the pull request, and the queue checks the merged result before
+    # main moves. Nothing needs this job; a job added after it that must run on
+    # a branch's push cannot `needs:` it (a skipped job skips its dependents).
+    if: github.event_name == 'merge_group' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        # all unit tests in lib crates
-      - run: cargo test
+      # The posture gate runs here as in every test job on a GitHub-hosted
+      # runner: detection and LLM adjudication from the start, the gate after
+      # the last step.
+      #
+      # The action checks the code out. On a push it takes the branch tip
+      # (FETCH_HEAD of GITHUB_REF), not GITHUB_SHA as actions/checkout does in
+      # Build and Clippy: after a quick second push, this job can test a newer
+      # commit than the one Build built.
+      #
+      # This workflow takes no paths filter: Tests is to become a required
+      # check of main, and a filtered-out run never reports.
+      - name: Setup EDAMAME Posture
+        uses: edamametechnologies/edamame_posture_action@v1
+        with:
+          edamame_user: ${{ vars.EDAMAME_POSTURE_USER }}
+          edamame_domain: ${{ vars.EDAMAME_POSTURE_DOMAIN }}
+          edamame_pin: ${{ secrets.EDAMAME_POSTURE_PIN }}
+          edamame_id: ${{ github.run_id }}-tests
+          checkout: true
+          persist_credentials: false
+          wait_for_api: true
+          packet_capture: true
+          vulnerability_detection: true
+          vulnerability_detection_interval: "60"
+          agentic_mode: analyze
+          agentic_provider: edamame
+          agentic_interval: 600
+        env:
+          EDAMAME_LLM_API_KEY: ${{ secrets.EDAMAME_LLM_API_KEY }}
+
+      # rust-toolchain.toml names the toolchain: install it (components and
+      # targets included) before any other rustup or cargo command. rustup's
+      # implicit install is deprecated (rustup#4836); `rustup show
+      # active-toolchain` installs it on a rustup older than 1.28.
+      - name: Install the pinned Rust toolchain
+        shell: bash
+        run: rustup toolchain install || rustup show active-toolchain
+
+      # all unit tests in lib crates
+      - run: cargo test --locked
+
+      - name: EDAMAME Posture vulnerability gate
+        if: always()
+        uses: edamametechnologies/edamame_posture_action@v1
+        with:
+          dump_vulnerability_findings: true
+          exit_on_vulnerability_findings: true

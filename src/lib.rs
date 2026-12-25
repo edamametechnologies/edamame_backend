@@ -1,3 +1,6 @@
+// No unsafe code in this crate: keep it that way.
+#![forbid(unsafe_code)]
+
 pub mod advisor_todos_backend;
 pub mod agentic_backend;
 pub mod agentic_dismissal_report_backend;
