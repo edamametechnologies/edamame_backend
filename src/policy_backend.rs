@@ -104,6 +104,13 @@ pub struct AiWhitelistItemBackend {
     pub kind: String,
     pub key: String,
     pub scope: String,
+    /// The host condition that made this item a violation (`admin_user`,
+    /// `passwordless_root`, `elevated_session`). `#[serde(default)]`: the
+    /// Hub deploys on its own schedule and the field post-dates the first
+    /// rollout of this reason; absent means no condition. Left out of the
+    /// output when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<String>,
 }
 
 // What a device satisfied, mirroring `ReasonBackend` variant for variant so a
@@ -174,6 +181,27 @@ pub enum PassedRuleBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // An item's `condition` post-dates the first rollout of the reason: an
+    // item without it reads as no condition, one with it carries the value,
+    // and an item without one serializes as before.
+    #[test]
+    fn an_ai_whitelist_item_condition_is_optional_on_the_wire() {
+        let without: AiWhitelistItemBackend =
+            serde_json::from_str(r#"{"kind": "agent", "key": "codex", "scope": "host"}"#)
+                .expect("parse");
+        assert_eq!(without.condition, None);
+        assert_eq!(
+            serde_json::to_string(&without).expect("serialize"),
+            r#"{"kind":"agent","key":"codex","scope":"host"}"#
+        );
+        let with: AiWhitelistItemBackend = serde_json::from_str(
+            r#"{"kind": "agent", "key": "claude_code", "scope": "claude_code",
+                "condition": "passwordless_root"}"#,
+        )
+        .expect("parse");
+        assert_eq!(with.condition.as_deref(), Some("passwordless_root"));
+    }
 
     // The Hub emits externally tagged variants; lock the wire shape of the
     // AI whitelist reasons so a Hub deploy cannot break policy parsing.

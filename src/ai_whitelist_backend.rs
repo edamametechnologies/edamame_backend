@@ -47,9 +47,31 @@ pub struct AiWhitelistStatusBackend {
     pub violations: Vec<AiWhitelistSelectorBackend>,
     /// Every whitelist the Hub evaluated for this device.
     pub whitelists: Vec<AiWhitelistBackend>,
+    /// Flattened union of the observations no covering whitelist could
+    /// judge: an entry allows them unless the host meets a condition, and
+    /// the host's state was not assessed. Neither permitted nor a violation:
+    /// an answer that holds one says nothing of that observation either
+    /// way.
+    ///
+    /// `#[serde(default)]`: the Hub deploys on its own schedule and this
+    /// field post-dates the first `/api/ai-whitelists` rollout; absent means
+    /// none. Left out of the output when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_assessed: Vec<AiWhitelistSelectorBackend>,
 }
 
 impl AiWhitelistStatusBackend {
+    /// The answer left something unjudged: an observation at the top or in
+    /// a covering whitelist that could not be assessed. What it does not
+    /// name is then not cleared by it.
+    pub fn has_unassessed(&self) -> bool {
+        !self.not_assessed.is_empty()
+            || self
+                .whitelists
+                .iter()
+                .any(|whitelist| whitelist.covered && !whitelist.not_assessed.is_empty())
+    }
+
     /// No whitelist covers this device, so the domain has expressed no opinion
     /// about it. Distinct from a failing evaluation: there is nothing to fix.
     pub fn is_uncovered(&self) -> bool {
@@ -97,6 +119,14 @@ pub struct AiWhitelistBackend {
     pub not_permitted: Vec<AiWhitelistSelectorBackend>,
     /// Failing checks whose causes `accepted` does not cover.
     pub not_accepted: Vec<AiWhitelistUncoveredCheckBackend>,
+    /// Observations this whitelist could not judge because the host's state
+    /// was not assessed (see [`AiWhitelistStatusBackend::not_assessed`]). A
+    /// whitelist that holds one does not fit, with nothing named for it.
+    ///
+    /// `#[serde(default)]` for the same rollout reason as `enforced_kinds`.
+    /// Left out of the output when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_assessed: Vec<AiWhitelistSelectorBackend>,
 }
 
 impl AiWhitelistBackend {
@@ -126,6 +156,16 @@ pub struct AiWhitelistSelectorBackend {
     pub key: String,
     /// Subject this observation belongs to (agent slug). Empty when host-global.
     pub scope: String,
+    /// The host condition that made this observation a violation
+    /// (`admin_user`, `passwordless_root`, `elevated_session`): an entry
+    /// allowed unless the host meets it. `None` when no condition applies.
+    ///
+    /// `#[serde(default)]`: the Hub deploys on its own schedule and this field
+    /// post-dates the first `/api/ai-whitelists` rollout; absent means no
+    /// condition. Left out of the output when `None`, so what this client
+    /// sends is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<String>,
 }
 
 impl AiWhitelistSelectorBackend {
@@ -189,6 +229,91 @@ mod tests {
         assert!(!wl.fits);
         assert_eq!(wl.violation_count(), 2);
         assert_eq!(status.violations[0].token(), "mcp_server:gojiberry");
+    }
+
+    /// A selector's `condition` post-dates the first rollout: an answer
+    /// without it reads as no condition, and one with it carries the value.
+    #[test]
+    fn a_selector_condition_is_optional_on_the_wire() {
+        let status: AiWhitelistStatusBackend =
+            serde_json::from_str(DEPLOYED_RESPONSE).expect("deserialize");
+        assert_eq!(status.violations[0].condition, None);
+        assert_eq!(status.whitelists[0].not_permitted[0].condition, None);
+
+        let with: AiWhitelistSelectorBackend = serde_json::from_str(
+            r#"{ "kind": "agent", "key": "claude_code", "scope": "claude_code",
+                 "condition": "admin_user" }"#,
+        )
+        .expect("deserialize");
+        assert_eq!(with.condition.as_deref(), Some("admin_user"));
+        let null: AiWhitelistSelectorBackend = serde_json::from_str(
+            r#"{ "kind": "agent", "key": "codex", "scope": "codex", "condition": null }"#,
+        )
+        .expect("deserialize");
+        assert_eq!(null.condition, None);
+    }
+
+    /// The list of what could not be assessed post-dates the first rollout:
+    /// an answer without it reads as none, one with it carries the items at
+    /// the top and per whitelist, and a status without any serializes as it
+    /// did before the field existed.
+    #[test]
+    fn the_unassessed_observations_are_optional_on_the_wire() {
+        let deployed: AiWhitelistStatusBackend =
+            serde_json::from_str(DEPLOYED_RESPONSE).expect("deserialize");
+        assert!(deployed.not_assessed.is_empty());
+        assert!(deployed.whitelists[0].not_assessed.is_empty());
+        assert!(!deployed.has_unassessed());
+        let again = serde_json::to_string(&deployed).expect("serialize");
+        assert!(!again.contains("notAssessed"), "{again}");
+
+        // A host that was not assessed: the list does not fit, nothing is
+        // named, and the item says which conditions nobody could check.
+        let unassessed: AiWhitelistStatusBackend = serde_json::from_str(
+            r#"{
+                "fits": false, "coveredBy": 1, "evidenceShared": true, "truncated": false,
+                "violations": [],
+                "notAssessed": [{ "kind": "agent", "key": "claude_code", "scope": "claude_code",
+                                  "unlessHost": ["admin_user"] }],
+                "whitelists": [{
+                    "whitelistId": "w1", "name": "Engineering",
+                    "allowed": [{ "kind": "agent", "key": "claude_code", "scope": "",
+                                  "unlessHost": ["admin_user"] }],
+                    "covered": true, "fits": false,
+                    "notPermitted": [], "notAccepted": [],
+                    "notAssessed": [{ "kind": "agent", "key": "claude_code",
+                                      "scope": "claude_code", "unlessHost": ["admin_user"] }]
+                }]
+            }"#,
+        )
+        .expect("deserialize");
+        assert!(unassessed.violations.is_empty());
+        assert_eq!(unassessed.not_assessed[0].token(), "agent:claude_code");
+        assert_eq!(unassessed.whitelists[0].not_assessed.len(), 1);
+        assert_eq!(unassessed.whitelists[0].violation_count(), 0);
+        assert!(unassessed.has_unassessed());
+
+        // One in a whitelist that does not cover the device is context only.
+        let mut elsewhere = unassessed.clone();
+        elsewhere.not_assessed.clear();
+        elsewhere.whitelists[0].covered = false;
+        assert!(!elsewhere.has_unassessed());
+    }
+
+    /// A selector without a condition serializes as it did before the field
+    /// existed.
+    #[test]
+    fn a_selector_without_a_condition_serializes_as_before() {
+        let selector = AiWhitelistSelectorBackend {
+            kind: "mcp_server".to_string(),
+            key: "gojiberry".to_string(),
+            scope: "cursor".to_string(),
+            condition: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&selector).expect("serialize"),
+            r#"{"kind":"mcp_server","key":"gojiberry","scope":"cursor"}"#
+        );
     }
 
     /// `enforcedKinds` / `allowed` / `accepted` post-date the first rollout, so
