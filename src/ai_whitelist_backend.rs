@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Client-side mirror of the Hub's `GET /api/ai-whitelists` response.
@@ -23,7 +26,8 @@ use serde::{Deserialize, Serialize};
 ///
 /// Wire casing is camelCase: this endpoint was written Hub-side without an
 /// `edamame_backend` type, so we match what it already serves rather than
-/// asking for a rename.
+/// asking for a rename. The fields that came with the folder kind are read in
+/// either casing.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AiWhitelistStatusBackend {
@@ -58,7 +62,38 @@ pub struct AiWhitelistStatusBackend {
     /// none. Left out of the output when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_assessed: Vec<AiWhitelistSelectorBackend>,
+    /// How many folders each agent used that no list allows. The lists above
+    /// name the most recent ones only, at most
+    /// [`MAX_FOLDER_VIOLATIONS_PER_AGENT`] for each agent.
+    ///
+    /// `#[serde(default)]` for the same rollout reason as `not_assessed`:
+    /// absent or empty means the Hub does not count them. Left out of the
+    /// output when empty.
+    #[serde(
+        default,
+        alias = "violation_totals",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub violation_totals: BTreeMap<String, u32>,
 }
+
+/// Most folders of one agent the Hub names in an answer.
+pub const MAX_FOLDER_VIOLATIONS_PER_AGENT: usize = 20;
+
+/// Why an agent's folders could not be judged
+/// ([`AiWhitelistSelectorBackend::why`]). Strings on the wire: a reason this
+/// build does not know reads as "not judged" too.
+///
+/// The device does not share the category.
+pub const WHY_NOT_SHARED: &str = "not_shared";
+/// The Hub has no list of this agent yet.
+pub const WHY_NOT_RECEIVED: &str = "not_received";
+/// The list the Hub has is not the one of the last report.
+pub const WHY_OUTDATED: &str = "outdated";
+/// Folders were left out of the list.
+pub const WHY_TRUNCATED: &str = "truncated";
+/// The agent's use of folders cannot be measured.
+pub const WHY_NOT_MEASURED: &str = "not_measured";
 
 impl AiWhitelistStatusBackend {
     /// The answer left something unjudged: an observation at the top or in
@@ -127,6 +162,18 @@ pub struct AiWhitelistBackend {
     /// Left out of the output when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_assessed: Vec<AiWhitelistSelectorBackend>,
+    /// Folders used before this time are not held against an agent: when the
+    /// list began to restrict folders, or was last narrowed.
+    ///
+    /// `#[serde(default)]` for the same rollout reason as `enforced_kinds`;
+    /// absent means the list never restricted folders. Left out of the output
+    /// when `None`.
+    #[serde(
+        default,
+        alias = "folders_since",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub folders_since: Option<DateTime<Utc>>,
 }
 
 impl AiWhitelistBackend {
@@ -166,6 +213,40 @@ pub struct AiWhitelistSelectorBackend {
     /// sends is unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<String>,
+    /// For a folder, the system it is on or the rule is for: `windows`,
+    /// `macos`, `linux`, and `any` for a rule. `None` for the other kinds.
+    ///
+    /// `#[serde(default)]` for the same rollout reason as `condition`. Left
+    /// out of the output when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
+    /// For a folder the lists do not allow, when the agent last used it.
+    ///
+    /// `#[serde(default)]` for the same rollout reason as `condition`. Left
+    /// out of the output when `None`.
+    #[serde(
+        default,
+        rename = "lastSeen",
+        alias = "last_seen",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_seen: Option<DateTime<Utc>>,
+    /// For a folder the lists do not allow, whether its use is certain
+    /// ([`crate::ai_folder_backend::AiFolderBackend::confirmed`]): a screen
+    /// says "seen, not certain" when it is `false`. `None` for the other
+    /// kinds.
+    ///
+    /// `#[serde(default)]` for the same rollout reason as `condition`. Left
+    /// out of the output when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed: Option<bool>,
+    /// For an observation that could not be judged, why ([`WHY_NOT_SHARED`]
+    /// and the others).
+    ///
+    /// `#[serde(default)]` for the same rollout reason as `condition`. Left
+    /// out of the output when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 impl AiWhitelistSelectorBackend {
@@ -309,6 +390,10 @@ mod tests {
             key: "gojiberry".to_string(),
             scope: "cursor".to_string(),
             condition: None,
+            system: None,
+            last_seen: None,
+            confirmed: None,
+            why: None,
         };
         assert_eq!(
             serde_json::to_string(&selector).expect("serialize"),
@@ -376,5 +461,75 @@ mod tests {
         )
         .expect("deserialize");
         assert!(denied.evidence_is_inconclusive());
+    }
+
+    /// The folder fields post-date the first rollout: an answer without them
+    /// reads as none and is written back without them.
+    #[test]
+    fn an_answer_without_the_folder_fields_reads_and_writes_as_before() {
+        let deployed: AiWhitelistStatusBackend =
+            serde_json::from_str(DEPLOYED_RESPONSE).expect("deserialize");
+        assert!(deployed.violation_totals.is_empty());
+        assert_eq!(deployed.whitelists[0].folders_since, None);
+        let item = &deployed.violations[0];
+        assert_eq!(
+            (&item.system, &item.last_seen, &item.confirmed, &item.why),
+            (&None, &None, &None, &None)
+        );
+        let before: serde_json::Value =
+            serde_json::from_str(DEPLOYED_RESPONSE).expect("deserialize");
+        assert_eq!(serde_json::to_value(&deployed).expect("serialize"), before);
+    }
+
+    /// An answer about folders, in the casing this endpoint has and in the
+    /// casing of the other new endpoint.
+    #[test]
+    fn an_answer_about_folders_reads_in_either_casing() {
+        let answer = r#"{
+            "fits": false, "coveredBy": 1, "evidenceShared": true, "truncated": false,
+            "violations": [{ "kind": "folder", "key": "~/Private", "scope": "cursor",
+                             "system": "macos", "lastSeen": "2027-01-05T10:00:00Z",
+                             "confirmed": false }],
+            "violationTotals": { "cursor": 134 },
+            "notAssessed": [{ "kind": "folder", "key": "", "scope": "codex",
+                              "why": "not_received" }],
+            "whitelists": [{
+                "whitelistId": "w1", "name": "Engineering",
+                "enforcedKinds": ["folder"],
+                "allowed": [{ "kind": "folder", "key": "~/Work", "scope": "", "system": "any" }],
+                "accepted": [],
+                "covered": true, "fits": false,
+                "notPermitted": [{ "kind": "folder", "key": "~/Private", "scope": "cursor",
+                                   "system": "macos", "lastSeen": "2027-01-05T10:00:00Z" }],
+                "notAccepted": [],
+                "foldersSince": "2027-01-04T09:00:00Z"
+            }]
+        }"#;
+        let status: AiWhitelistStatusBackend = serde_json::from_str(answer).expect("deserialize");
+        let used = &status.violations[0];
+        assert_eq!(used.kind, crate::ai_folder_backend::FOLDER_KIND);
+        assert_eq!(used.system.as_deref(), Some("macos"));
+        assert_eq!(used.confirmed, Some(false));
+        assert_eq!(status.violation_totals["cursor"], 134);
+        assert_eq!(
+            status.not_assessed[0].why.as_deref(),
+            Some(WHY_NOT_RECEIVED)
+        );
+        let list = &status.whitelists[0];
+        assert!(used.last_seen > list.folders_since);
+        assert_eq!(list.allowed[0].system.as_deref(), Some("any"));
+        assert_eq!(list.not_permitted[0].confirmed, None);
+
+        let snake = answer
+            .replace("lastSeen", "last_seen")
+            .replace("violationTotals", "violation_totals")
+            .replace("foldersSince", "folders_since");
+        assert_ne!(snake, answer);
+        let read: AiWhitelistStatusBackend = serde_json::from_str(&snake).expect("deserialize");
+        assert_eq!(read, status);
+        // What is written has the casing of the endpoint.
+        let written = serde_json::to_value(&status).expect("serialize");
+        let expected: serde_json::Value = serde_json::from_str(answer).expect("deserialize");
+        assert_eq!(written, expected);
     }
 }

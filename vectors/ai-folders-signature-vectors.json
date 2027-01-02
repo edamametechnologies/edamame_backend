@@ -1,0 +1,599 @@
+{
+  "about": [
+    "Reference for PUT /api/ai-folders: the digest of an agent's folder list, how a change applies, and the signed message.",
+    "digest: 'sha256:' and the lower case hexadecimal SHA-256 of the lines, one per folder: path, system, read, changed, builtin, confirmed, separated by U+001F and ended by U+000A. The four facts are written 'true' or 'false'. The lines are sorted by their UTF-8 bytes. Times, source and missing are not part of it.",
+    "changes: drop is applied first, then put. A path is one folder of the agent: put replaces what is held for it, and the last one wins inside one put. base is the digest of what is held, null replaces the whole list.",
+    "messages: the request id is '{report signature}_{domain name}_{SHA-256 of the body}'. The hash is taken over the body as it is sent, compressed, in lower case hexadecimal. The signature is the HMAC-SHA256 of '{timestamp}{request id}' with the shared secret, in lower case hexadecimal, as for the other device endpoints.",
+    "The last message has a body that cannot be decompressed: its hash and signature are still these.",
+    "Headers of the request: x-edamame-version, x-edamame-timestamp, x-edamame-request-id, x-edamame-signature, Content-Type 'application/gzip' and Content-Encoding 'gzip'."
+  ],
+  "version": 2,
+  "limits": {
+    "agents": 32,
+    "folders_per_agent": 5000,
+    "path_characters": 512,
+    "compressed_bytes": 262144,
+    "decompressed_bytes": 8388608
+  },
+  "content_type": "application/gzip",
+  "content_encoding": "gzip",
+  "digests": [
+    {
+      "name": "an empty list",
+      "folders": [],
+      "lines": [],
+      "digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "one folder, read only",
+      "folders": [
+        {
+          "path": "~/Work",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        }
+      ],
+      "lines": [
+        "~/Work\u001fmacos\u001ftrue\u001ffalse\u001ffalse\u001ftrue\n"
+      ],
+      "digest": "sha256:b3fbe572cfbeffbbcac3619c33dd0b214549bc38fc67977f91567812ed409ed5"
+    },
+    {
+      "name": "times, source and missing are not part of the digest",
+      "folders": [
+        {
+          "path": "~/Work",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "system",
+          "confirmed": true,
+          "builtin": false,
+          "missing": true,
+          "first_seen": "2026-12-01T00:00:00Z",
+          "last_seen": "2026-12-31T00:00:00Z"
+        }
+      ],
+      "lines": [
+        "~/Work\u001fmacos\u001ftrue\u001ffalse\u001ffalse\u001ftrue\n"
+      ],
+      "digest": "sha256:b3fbe572cfbeffbbcac3619c33dd0b214549bc38fc67977f91567812ed409ed5"
+    },
+    {
+      "name": "read, changed and builtin are",
+      "folders": [
+        {
+          "path": "~/Work",
+          "system": "macos",
+          "read": false,
+          "changed": true,
+          "source": "record",
+          "confirmed": true,
+          "builtin": true,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        }
+      ],
+      "lines": [
+        "~/Work\u001fmacos\u001ffalse\u001ftrue\u001ftrue\u001ftrue\n"
+      ],
+      "digest": "sha256:5491dc5e5f429663c0bcabb65a36685742dc6c04cf36884ca498b73f0b017ed4"
+    },
+    {
+      "name": "lines are sorted by bytes, whatever the order they come in",
+      "folders": [
+        {
+          "path": "~/work",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        },
+        {
+          "path": "~/Work space",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        },
+        {
+          "path": "~/été",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        },
+        {
+          "path": "~/Work",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        },
+        {
+          "path": "/opt/tool",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        },
+        {
+          "path": "~/Zoo",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        },
+        {
+          "path": "~/Work/client-x",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        }
+      ],
+      "lines": [
+        "/opt/tool\u001fmacos\u001ftrue\u001ffalse\u001ffalse\u001ftrue\n",
+        "~/Work\u001fmacos\u001ftrue\u001ffalse\u001ffalse\u001ftrue\n",
+        "~/Work space\u001fmacos\u001ftrue\u001ffalse\u001ffalse\u001ftrue\n",
+        "~/Work/client-x\u001fmacos\u001ftrue\u001ffalse\u001ffalse\u001ftrue\n",
+        "~/Zoo\u001fmacos\u001ftrue\u001ffalse\u001ffalse\u001ftrue\n",
+        "~/work\u001fmacos\u001ftrue\u001ffalse\u001ffalse\u001ftrue\n",
+        "~/été\u001fmacos\u001ftrue\u001ffalse\u001ffalse\u001ftrue\n"
+      ],
+      "digest": "sha256:59ef356b60a42caa9cdd94da6432a3f4de8f7e670f8437506bbe9b76d4c94475"
+    },
+    {
+      "name": "Windows and Linux paths",
+      "folders": [
+        {
+          "path": "C:/Users/Public/Documents",
+          "system": "windows",
+          "read": true,
+          "changed": true,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        },
+        {
+          "path": "//files/share/Équipe",
+          "system": "windows",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        },
+        {
+          "path": "/srv/data",
+          "system": "linux",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        }
+      ],
+      "lines": [
+        "//files/share/Équipe\u001fwindows\u001ftrue\u001ffalse\u001ffalse\u001ftrue\n",
+        "/srv/data\u001flinux\u001ftrue\u001ffalse\u001ffalse\u001ftrue\n",
+        "C:/Users/Public/Documents\u001fwindows\u001ftrue\u001ftrue\u001ffalse\u001ftrue\n"
+      ],
+      "digest": "sha256:1f344a2bd313c08e4597181df79e6984f7d51817c3777f25e9308356e40e6fd2"
+    },
+    {
+      "name": "a use that is not certain gives another digest",
+      "folders": [
+        {
+          "path": "~/Work",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": false,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        }
+      ],
+      "lines": [
+        "~/Work\u001fmacos\u001ftrue\u001ffalse\u001ffalse\u001ffalse\n"
+      ],
+      "digest": "sha256:a32ef2b2f79a24140554fd0f2a50efa4a7cb24b3a1bef450c3658d69c9d7b9e5"
+    }
+  ],
+  "changes": [
+    {
+      "name": "a folder added and one dropped",
+      "held": [
+        {
+          "path": "~/Work",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        },
+        {
+          "path": "~/Old",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        }
+      ],
+      "put": [
+        {
+          "path": "~/New",
+          "system": "macos",
+          "read": true,
+          "changed": true,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        }
+      ],
+      "drop": [
+        "~/Old"
+      ],
+      "base": "sha256:0f331e8ed4549e4240838b8d377d186b81b3e42175a676d1644167b54a6965fd",
+      "result": [
+        "~/New",
+        "~/Work"
+      ],
+      "digest": "sha256:9c03021563f571e48f143f2c95de7d119e687d2fca08c71b70e1f438cca8cc5a"
+    },
+    {
+      "name": "a folder sent again replaces the one held",
+      "held": [
+        {
+          "path": "~/Work",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        },
+        {
+          "path": "~/Old",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        }
+      ],
+      "put": [
+        {
+          "path": "~/Work",
+          "system": "macos",
+          "read": true,
+          "changed": true,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T10:00:00Z"
+        }
+      ],
+      "drop": [],
+      "base": "sha256:0f331e8ed4549e4240838b8d377d186b81b3e42175a676d1644167b54a6965fd",
+      "result": [
+        "~/Old",
+        "~/Work"
+      ],
+      "digest": "sha256:08d04781cf8f308c979a5169201b187d1ca402363912f47b5b63a0fff8cdf2ff"
+    },
+    {
+      "name": "only a time moved: the digest does not",
+      "held": [
+        {
+          "path": "~/Work",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        }
+      ],
+      "put": [
+        {
+          "path": "~/Work",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-05T10:00:00Z"
+        }
+      ],
+      "drop": [],
+      "base": "sha256:b3fbe572cfbeffbbcac3619c33dd0b214549bc38fc67977f91567812ed409ed5",
+      "result": [
+        "~/Work"
+      ],
+      "digest": "sha256:b3fbe572cfbeffbbcac3619c33dd0b214549bc38fc67977f91567812ed409ed5"
+    },
+    {
+      "name": "dropping a folder that is not held changes nothing",
+      "held": [
+        {
+          "path": "~/Work",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        }
+      ],
+      "put": [],
+      "drop": [
+        "~/Never"
+      ],
+      "base": "sha256:b3fbe572cfbeffbbcac3619c33dd0b214549bc38fc67977f91567812ed409ed5",
+      "result": [
+        "~/Work"
+      ],
+      "digest": "sha256:b3fbe572cfbeffbbcac3619c33dd0b214549bc38fc67977f91567812ed409ed5"
+    },
+    {
+      "name": "a path in drop and in put is kept: drop is applied first",
+      "held": [
+        {
+          "path": "~/Work",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        },
+        {
+          "path": "~/Old",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        }
+      ],
+      "put": [
+        {
+          "path": "~/Work",
+          "system": "macos",
+          "read": true,
+          "changed": true,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T10:00:00Z"
+        }
+      ],
+      "drop": [
+        "~/Work"
+      ],
+      "base": "sha256:0f331e8ed4549e4240838b8d377d186b81b3e42175a676d1644167b54a6965fd",
+      "result": [
+        "~/Old",
+        "~/Work"
+      ],
+      "digest": "sha256:08d04781cf8f308c979a5169201b187d1ca402363912f47b5b63a0fff8cdf2ff"
+    },
+    {
+      "name": "a path twice in put: the last one is kept",
+      "held": [
+        {
+          "path": "~/Work",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        }
+      ],
+      "put": [
+        {
+          "path": "~/New",
+          "system": "macos",
+          "read": true,
+          "changed": true,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        },
+        {
+          "path": "~/New",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        }
+      ],
+      "drop": [],
+      "base": "sha256:b3fbe572cfbeffbbcac3619c33dd0b214549bc38fc67977f91567812ed409ed5",
+      "result": [
+        "~/New",
+        "~/Work"
+      ],
+      "digest": "sha256:143b2e57e5868f8f4d8f7887aa0dc6e0e3a40c88f12dcf788e31d5bde0c58d14"
+    },
+    {
+      "name": "a use that was not certain becomes certain: the folder is sent again",
+      "held": [
+        {
+          "path": "~/Work",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": false,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T09:30:00Z"
+        }
+      ],
+      "put": [
+        {
+          "path": "~/Work",
+          "system": "macos",
+          "read": true,
+          "changed": false,
+          "source": "record",
+          "confirmed": true,
+          "builtin": false,
+          "missing": false,
+          "first_seen": "2027-01-04T08:00:00Z",
+          "last_seen": "2027-01-04T10:00:00Z"
+        }
+      ],
+      "drop": [],
+      "base": "sha256:a32ef2b2f79a24140554fd0f2a50efa4a7cb24b3a1bef450c3658d69c9d7b9e5",
+      "result": [
+        "~/Work"
+      ],
+      "digest": "sha256:b3fbe572cfbeffbbcac3619c33dd0b214549bc38fc67977f91567812ed409ed5"
+    }
+  ],
+  "messages": [
+    {
+      "name": "a whole list",
+      "secret": "a secret for tests only",
+      "timestamp": 1767258000,
+      "report_signature": "3f0a6b0e-7f0f-4a52-9a53-0c8f0b1a2c3d",
+      "domain_name": "example.com",
+      "body_base64": "H4sIAAAAAAAC/9VRzWrEIBB+F8+b1kRjTF6il0KhZVlGHbOhiQY10LJsn72TLiw99AUKHsbvb2aYC8vTGKBsCdnAhOegDMeq89xXEtqm6qEVFbfac1NDY4VjB+biAlM4BVh2E37Ass74YONCHIwYSmbD2+VWksBuKcdEnIFMhrDNM2VMI+adzWdoWjVwL0SNGp1sZY+ykVwLbbQTXedqrYyujSC47lpQnXK1krJWnWklqF61fh+rpC1YKOjY4GHOeGDrVn4mWaGcqdXX40tM76TMn7ngQsgCNmYCEgK5KIBM9gxh/BWS45bsvmhCG9PeyMbgp7Tg3WK2aS5TuFuWKecpjPc/qXM5ZUSSsIY3XcXristnrgfO6b1S6Ax/S/pB3CTXw69Fnmb3b/c40vVTXOkyx+vx+g2MkPjuggIAAA==",
+      "body_sha256": "8948be125e6fc126ef3ee0171b45b87eee6622914896ff9eea40cdec1789f60b",
+      "request_id": "3f0a6b0e-7f0f-4a52-9a53-0c8f0b1a2c3d_example.com_8948be125e6fc126ef3ee0171b45b87eee6622914896ff9eea40cdec1789f60b",
+      "signature": "a894a2fc747400ff4de5cf9b737ee8c722cad9e6827985e23c3b2c66306721b7"
+    },
+    {
+      "name": "a change on top of the list held",
+      "secret": "a secret for tests only",
+      "timestamp": 1767258900,
+      "report_signature": "3f0a6b0e-7f0f-4a52-9a53-0c8f0b1a2c3d",
+      "domain_name": "example.com",
+      "body_base64": "H4sIAAAAAAAC/21Qy27kIBD8F85xljfYH5Fccko0ihpoPJZsPAKs3Sia/fbtSaTJZSWQ6Oqq6i4+WVvmAv2oyCamMgcbOA4u8zxoMHIYwaiBR595ECCjSuyBpX2DpbwX2G4i/APbZcXHuG/UgxlLb2x6+/x+EiEete2VegHaTdDOII2deFZKoMekjR5RS8298sEn5VwS3gYvgiJYOAPW2SSs1sK6YDTY0Zr8tcgyY+s/lmPkikthrMrGCdQ+C62yjKNJSKZiROtdkjkC99GJ4DiKrJWPEegaIMtejxKhY2JThrXhA7sc/SvOBfqZRv399YS/idg+WseNgA3i3gioCCQiPWniGcqM97LtR4236BXjXm+bx73kpW4/lHAsa1/Kfeq2tLaU+V4Tu/X3hkgUJrl0AxcD1y/cT5zTeSXTFf5PGSf1Tbme6M/qfqE8lON5Tex0PV3/AaONjoYEAgAA",
+      "body_sha256": "db63dace84c41ab11857641c6c1ac739ec5b79a5d645a7045aba8ce9a28cd4fc",
+      "request_id": "3f0a6b0e-7f0f-4a52-9a53-0c8f0b1a2c3d_example.com_db63dace84c41ab11857641c6c1ac739ec5b79a5d645a7045aba8ce9a28cd4fc",
+      "signature": "3d60e2315d027cf736e6ca1d20cd9d7265430308de51aec4c576f14a5b9992c4"
+    },
+    {
+      "name": "the hash covers the bytes as sent, not what they decompress to",
+      "secret": "a secret for tests only",
+      "timestamp": 1767258900,
+      "report_signature": "3f0a6b0e-7f0f-4a52-9a53-0c8f0b1a2c3d",
+      "domain_name": "example.com",
+      "body_base64": "H4sIAAAAAAAC/21Qy27kIBD8F85xljfYH5Fccko0ihpoPJZsPAKs3Sia/fbtSaTJZSWQ6Oqq6i4+WVvmAv2oyCamMgcbOA4u8zxoMHIYwaiBR595ECCjSuyBpX2DpbwX2G4i/APbZcXHuG/UgxlLb2x6+/x+EiEete2VegHaTdDOII2deFZKoMekjR5RS8298sEn5VwS3gYvgiJYOAPW2SSs1sK6YDTY0Zr8tcgyY+s/lmPkikthrMrGCdQ+C62yjKNJSKZiROtdkjkC99GJ4DiKrJWPEegaIMtejxKhY2JThrXhA7sc/SvOBfqZRv399YS/idg+WseNgA3i3gioCCQiPWniGcqM97LtR4236BXjXm+bx73kpW4/lHAsa1/Kfeq2tLaU+V4Tu/X3hkgUJrl0AxcD1y/cT5zTeSXTFf5PGSf1Tbme6M/qfqE8lON5Tex0PV3/AQAAAAAAAAAA",
+      "body_sha256": "7bc9772a0e0bed08fa7fdb7b62a4a13882fee4d7af2d2157a57b0924977da94c",
+      "request_id": "3f0a6b0e-7f0f-4a52-9a53-0c8f0b1a2c3d_example.com_7bc9772a0e0bed08fa7fdb7b62a4a13882fee4d7af2d2157a57b0924977da94c",
+      "signature": "ed6cd2d1907b2fde4971f09921ec3932464013736d19af8f67071f5b36ed398a"
+    }
+  ]
+}

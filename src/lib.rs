@@ -4,6 +4,8 @@
 pub mod advisor_todos_backend;
 pub mod agentic_backend;
 pub mod agentic_dismissal_report_backend;
+pub mod ai_folder_backend;
+pub mod ai_folder_rule;
 pub mod ai_whitelist_backend;
 pub mod detail_backend;
 pub mod enrollment_backend;

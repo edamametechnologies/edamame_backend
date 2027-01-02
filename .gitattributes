@@ -1,0 +1,2 @@
+# The reference files are compared by their digest: no line ending is changed
+vectors/*.json -text

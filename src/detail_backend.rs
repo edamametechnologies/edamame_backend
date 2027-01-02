@@ -14,6 +14,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ai_folder_backend::AiFoldersSummaryBackend;
+
 /// Hard cap on failure causes per check in a single score report.
 pub const MAX_FAILURE_CAUSES: usize = 32;
 
@@ -118,6 +120,9 @@ pub enum FailureSelectorKindBackend {
     SecretLabel,
     /// Host-side transcript observer state for the scoped agent (`paused`).
     Observer,
+    /// Host-wide part of an agent's protection that is off (`detector_off`,
+    /// `divergence_off`, `no_model`).
+    Protection,
     /// Detector family behind an attack finding (`credential_harvest`,
     /// `token_exfiltration`, ...).
     AttackFamily,
@@ -155,6 +160,7 @@ impl FailureSelectorKindBackend {
             Self::HarnessState => "harness_state",
             Self::SecretLabel => "secret_label",
             Self::Observer => "observer",
+            Self::Protection => "protection",
             Self::AttackFamily => "attack_family",
             Self::AttackFinding => "attack_finding",
             Self::AttackProcess => "attack_process",
@@ -618,6 +624,16 @@ pub struct DetailBackend {
     /// Per-check failure evidence. Empty when denied, or when no check in this
     /// domain is failing.
     pub checks: Vec<CheckDetailBackend>,
+    /// What the device shares of this domain, among
+    /// [`crate::ai_folder_backend::AI_CATEGORIES`] for `ai`. A category that is
+    /// not named is not shared, which is never the same as "there is none".
+    ///
+    /// `#[serde(default)]`: deserialized server-side from device reports, and
+    /// clients older than the field send none. Absent means such a client: it
+    /// shares everything it knows of, and no folders. Left out of the output
+    /// when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<String>>,
 }
 
 impl DetailBackend {
@@ -630,12 +646,32 @@ impl DetailBackend {
             coverage: Vec::new(),
             inventory: None,
             checks: Vec::new(),
+            categories: None,
         }
     }
 
     /// Whether this bundle's mode permits carrying detail.
     pub fn allows_detail(&self) -> bool {
         self.mode != DetailModeBackend::Denied.as_str()
+    }
+
+    /// Name the categories the device shares. A denied bundle shares none,
+    /// whatever the caller names.
+    pub fn with_categories(mut self, categories: Vec<String>) -> Self {
+        self.categories = Some(if self.allows_detail() {
+            categories
+        } else {
+            Vec::new()
+        });
+        self
+    }
+
+    /// Whether the device says it shares `category`. `None` when its version
+    /// does not tell.
+    pub fn shares(&self, category: &str) -> Option<bool> {
+        self.categories
+            .as_ref()
+            .map(|shared| shared.iter().any(|name| name == category))
     }
 
     /// Attach coverage, posture inventory, and evidence. **No-op when the mode
@@ -715,6 +751,17 @@ pub struct AiAgentInventoryBackend {
     pub secret_exposure_labels: Vec<String>,
     /// All declared MCP endpoints for this agent (not only HIGH/CRITICAL).
     pub mcp_servers: Vec<AiMcpServerInventoryBackend>,
+    /// The digest of the folders this agent used; the list itself travels in
+    /// [`crate::ai_folder_backend::AiFoldersUpdateBackend`]. Absent when the
+    /// agent's use of folders cannot be measured (its records name no file),
+    /// or when [`DetailBackend::categories`] does not name folders: never "it
+    /// used none", which is a list of zero folders.
+    ///
+    /// `#[serde(default)]`: deserialized server-side from device reports, and
+    /// clients older than the field send none. Left out of the output when
+    /// `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folders: Option<AiFoldersSummaryBackend>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -822,6 +869,7 @@ mod tests {
                     alertable: false,
                     rule_ids: vec!["shell_exec".to_string()],
                 }],
+                folders: None,
             }],
             truncated: false,
         }
@@ -1009,5 +1057,101 @@ mod tests {
         assert_eq!(json["context"][0]["scope"], "cursor");
         // Context carries no selectors: it can never be matched by a rule.
         assert!(json["context"][0].get("selectors").is_none());
+    }
+
+    /// The bundle of a 2.4.2 device: no categories, no folders.
+    const BUNDLE_WITHOUT_FOLDERS: &str = r#"{"domain":"ai","mode":"enabled","coverage":[{"kind":"agent","key":"cursor","present":true,"monitored":true}],"inventory":{"host":{"assessed":true,"passwordless_root":false,"admin_user":true,"elevated_session":false,"user":"","platform":"macos"},"harnesses":[{"slug":"nono","display_name":"nono","detected":false}],"agents":[{"key":"cursor","present":true,"monitored":true,"sandbox":{"sandboxed":false,"mechanism":"","file_access_scope":""},"amplifiers":{"unsandboxed":true,"passwordless_root":false,"critical_subprocess":false,"secret_exposure":false},"critical_processes":["ssh"],"secret_exposure_labels":[],"mcp_servers":[]}],"truncated":false},"checks":[]}"#;
+
+    /// A device that knows nothing of categories nor folders keeps being read,
+    /// as a device that does not say; and what is said without them is what
+    /// was said before they existed.
+    #[test]
+    fn a_bundle_without_categories_nor_folders_reads_and_writes_as_before() {
+        let bundle: DetailBackend =
+            serde_json::from_str(BUNDLE_WITHOUT_FOLDERS).expect("deserialize");
+        assert_eq!(bundle.categories, None);
+        assert_eq!(
+            bundle.shares(crate::ai_folder_backend::AI_CATEGORY_FOLDERS),
+            None
+        );
+        let agents = &bundle.inventory.as_ref().expect("inventory").agents;
+        assert_eq!(agents[0].folders, None);
+        assert_eq!(
+            serde_json::to_string(&bundle).expect("serialize"),
+            BUNDLE_WITHOUT_FOLDERS
+        );
+    }
+
+    /// The new fields on the wire, and a reader older than them.
+    #[test]
+    fn a_bundle_says_what_it_shares_and_the_digest_of_the_folders() {
+        use crate::ai_folder_backend::{AI_CATEGORY_AGENTS, AI_CATEGORY_FOLDERS};
+
+        let mut bundle: DetailBackend =
+            serde_json::from_str(BUNDLE_WITHOUT_FOLDERS).expect("deserialize");
+        bundle = bundle.with_categories(vec![
+            AI_CATEGORY_AGENTS.to_string(),
+            AI_CATEGORY_FOLDERS.to_string(),
+        ]);
+        let summary = AiFoldersSummaryBackend {
+            digest: "sha256:00".to_string(),
+            count: 867,
+            truncated: false,
+            since: "2027-01-04T09:00:00Z".parse().expect("a time"),
+        };
+        if let Some(inventory) = bundle.inventory.as_mut() {
+            inventory.agents[0].folders = Some(summary);
+        }
+        assert_eq!(bundle.shares(AI_CATEGORY_FOLDERS), Some(true));
+        assert_eq!(
+            bundle.shares(crate::ai_folder_backend::AI_CATEGORY_SECRETS),
+            Some(false)
+        );
+        let json = serde_json::to_value(&bundle).expect("serialize");
+        assert_eq!(json["categories"], serde_json::json!(["agents", "folders"]));
+        assert_eq!(
+            json["inventory"]["agents"][0]["folders"],
+            serde_json::json!({
+                "digest": "sha256:00", "count": 867, "truncated": false,
+                "since": "2027-01-04T09:00:00Z"
+            })
+        );
+        let read: DetailBackend = serde_json::from_value(json.clone()).expect("deserialize");
+        assert_eq!(read, bundle);
+
+        // A category this build does not know is kept, not refused.
+        let mut newer = json.clone();
+        newer["categories"] = serde_json::json!(["agents", "something_new"]);
+        let read: DetailBackend = serde_json::from_value(newer).expect("deserialize");
+        assert_eq!(read.shares("something_new"), Some(true));
+
+        // A Hub from before the fields: it reads the row it knows.
+        #[derive(Deserialize)]
+        struct OlderAgentRow {
+            key: String,
+            mcp_servers: Vec<AiMcpServerInventoryBackend>,
+        }
+        let row: OlderAgentRow =
+            serde_json::from_value(json["inventory"]["agents"][0].clone()).expect("deserialize");
+        assert_eq!(row.key, "cursor");
+        assert!(row.mcp_servers.is_empty());
+    }
+
+    /// A refusal shares no category, and still says that the device knows of
+    /// them.
+    #[test]
+    fn a_denied_bundle_shares_no_category() {
+        let bundle = DetailBackend::new(DetailDomainBackend::Ai, DetailModeBackend::Denied)
+            .with_categories(vec!["folders".to_string()]);
+        assert_eq!(bundle.categories, Some(Vec::new()));
+        assert_eq!(bundle.shares("folders"), Some(false));
+    }
+
+    /// The host-wide protection causes have a kind of their own.
+    #[test]
+    fn a_missing_protection_is_named_with_its_kind() {
+        let selector =
+            FailureSelectorBackend::new(FailureSelectorKindBackend::Protection, "detector_off");
+        assert_eq!(selector.token(), "protection:detector_off");
     }
 }

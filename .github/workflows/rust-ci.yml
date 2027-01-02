@@ -21,7 +21,7 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
-# Cancel outdated workflows on the same branch to spare some CI time
+# Cancel outdated workflows on the same branch to spare some CI time
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref_name }}
   cancel-in-progress: true

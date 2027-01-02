@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, PartialOrd)]
@@ -111,6 +112,15 @@ pub struct AiWhitelistItemBackend {
     /// output when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<String>,
+    /// For a folder, the system it is on or the rule is for. `#[serde(default)]`
+    /// and left out when `None`, as `condition`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
+    /// For a folder the list does not permit, when the agent last used it.
+    /// `#[serde(default)]` and left out when `None`, as `condition`; read in
+    /// the casing of the allow list answer too.
+    #[serde(default, alias = "lastSeen", skip_serializing_if = "Option::is_none")]
+    pub last_seen: Option<DateTime<Utc>>,
 }
 
 // What a device satisfied, mirroring `ReasonBackend` variant for variant so a
@@ -201,6 +211,28 @@ mod tests {
         )
         .expect("parse");
         assert_eq!(with.condition.as_deref(), Some("passwordless_root"));
+    }
+
+    // A folder in a reason: its system and its last use are optional on the
+    // wire, and an item without them serializes as before (the test above).
+    #[test]
+    fn an_ai_whitelist_item_of_a_folder_says_where_and_when() {
+        for name in ["last_seen", "lastSeen"] {
+            let item: AiWhitelistItemBackend = serde_json::from_str(&format!(
+                r#"{{"kind": "folder", "key": "~/Private", "scope": "cursor",
+                     "system": "macos", "{name}": "2027-01-05T10:00:00Z"}}"#
+            ))
+            .expect("parse");
+            assert_eq!(item.system.as_deref(), Some("macos"));
+            assert_eq!(
+                item.last_seen.map(|at| at.to_rfc3339()),
+                Some("2027-01-05T10:00:00+00:00".to_string())
+            );
+        }
+        let without: AiWhitelistItemBackend =
+            serde_json::from_str(r#"{"kind": "agent", "key": "codex", "scope": "host"}"#)
+                .expect("parse");
+        assert_eq!((without.system, without.last_seen), (None, None));
     }
 
     // The Hub emits externally tagged variants; lock the wire shape of the
